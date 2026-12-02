@@ -15,11 +15,11 @@ class Lab5DAO:
         return dict(row._mapping) if row else {}
 
     @staticmethod
-    def add_rental_service_by_name(rental_id: int, service_name: str, quantity: int) -> dict:
-        """Calls sp_add_rental_service_by_name(:rid, :sname, :qty)"""
+    def add_rental_service_by_name(user_email: str, license_plate: str, start_date: str, service_name: str, quantity: int) -> dict:
+        """Calls sp_add_rental_service_by_name(:email, :plate, :start, :sname, :qty)"""
         result = db.session.execute(
-            text("CALL sp_add_rental_service_by_name(:rid, :sname, :qty)"),
-            {"rid": rental_id, "sname": service_name, "qty": quantity}
+            text("CALL sp_add_rental_service_by_name(:email, :plate, :start, :sname, :qty)"),
+            {"email": user_email, "plate": license_plate, "start": start_date, "sname": service_name, "qty": quantity}
         )
         row = result.fetchone()
         db.session.commit()
@@ -55,8 +55,8 @@ class Lab5DAO:
             text("INSERT INTO car_reviews (rating, comment, cars_id) VALUES (:r, :c, :cid)"),
             {"r": rating, "c": comment, "cid": cars_id}
         )
-        db.session.commit()
         last_id = db.session.execute(text("SELECT LAST_INSERT_ID()")).scalar()
+        db.session.commit()
         return {
             "id": last_id,
             "rating": rating,

@@ -5,8 +5,8 @@ class Lab5Service:
     def insert_brand(self, brand_name: str) -> dict:
         return Lab5DAO.insert_brand_procedure(brand_name)
 
-    def add_rental_service(self, rental_id: int, service_name: str, quantity: int) -> dict:
-        return Lab5DAO.add_rental_service_by_name(rental_id, service_name, quantity)
+    def add_rental_service(self, user_email: str, license_plate: str, start_date: str, service_name: str, quantity: int) -> dict:
+        return Lab5DAO.add_rental_service_by_name(user_email, license_plate, start_date, service_name, quantity)
 
     def insert_10_noname_brands(self) -> list[dict]:
         return Lab5DAO.insert_10_noname_brands()

@@ -11,8 +11,7 @@ USE `mydb`;
 -- ============================================================================
 
 -- 1. Створюємо таблицю car_reviews (без FOREIGN KEY CONSTRAINT)
-DROP TABLE IF EXISTS `car_reviews`;
-CREATE TABLE `car_reviews` (
+CREATE TABLE IF NOT EXISTS `car_reviews` (
     `id` INT NOT NULL AUTO_INCREMENT,
     `rating` INT NOT NULL,
     `comment` VARCHAR(255) NULL,
@@ -28,7 +27,10 @@ CREATE TRIGGER `trg_car_reviews_before_insert`
 BEFORE INSERT ON `car_reviews`
 FOR EACH ROW
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM `cars` WHERE `id` = NEW.cars_id) THEN
+    DECLARE v_parent INT DEFAULT NULL;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_parent = NULL;
+    SELECT id INTO v_parent FROM cars WHERE id = NEW.cars_id FOR SHARE;
+    IF v_parent IS NULL THEN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Integrity violation: car with specified cars_id does not exist!';
     END IF;
@@ -42,7 +44,10 @@ CREATE TRIGGER `trg_car_reviews_before_update`
 BEFORE UPDATE ON `car_reviews`
 FOR EACH ROW
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM `cars` WHERE `id` = NEW.cars_id) THEN
+    DECLARE v_parent INT DEFAULT NULL;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_parent = NULL;
+    SELECT id INTO v_parent FROM cars WHERE id = NEW.cars_id FOR SHARE;
+    IF v_parent IS NULL THEN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Integrity violation: car with specified cars_id does not exist!';
     END IF;
@@ -56,7 +61,10 @@ CREATE TRIGGER `trg_cars_before_delete_check_reviews`
 BEFORE DELETE ON `cars`
 FOR EACH ROW
 BEGIN
-    IF EXISTS (SELECT 1 FROM `car_reviews` WHERE `cars_id` = OLD.id) THEN
+    DECLARE v_review INT DEFAULT NULL;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_review = NULL;
+    SELECT id INTO v_review FROM car_reviews WHERE cars_id = OLD.id LIMIT 1 FOR UPDATE;
+    IF v_review IS NOT NULL THEN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Integrity violation: Cannot delete car because it has reviews in car_reviews!';
     END IF;
@@ -71,6 +79,24 @@ DELIMITER ;
 -- ----------------------------------------------------------------------------
 -- 2.a) Параметризована вставка нових значень у довільну таблицю (car_brands)
 -- ----------------------------------------------------------------------------
+-- Protect the referenced parent key on UPDATE as well as DELETE.
+DROP TRIGGER IF EXISTS trg_cars_before_update_check_reviews;
+DELIMITER $$
+CREATE TRIGGER trg_cars_before_update_check_reviews
+BEFORE UPDATE ON cars
+FOR EACH ROW
+BEGIN
+    DECLARE v_review INT DEFAULT NULL;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_review = NULL;
+    IF NEW.id <> OLD.id THEN
+        SELECT id INTO v_review FROM car_reviews WHERE cars_id = OLD.id LIMIT 1 FOR UPDATE;
+        IF v_review IS NOT NULL THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Cannot change car ID while reviews exist';
+        END IF;
+    END IF;
+END$$
+DELIMITER ;
+
 DROP PROCEDURE IF EXISTS `sp_insert_car_brand`;
 DELIMITER $$
 CREATE PROCEDURE `sp_insert_car_brand`(
@@ -95,48 +121,40 @@ DELIMITER ;
 DROP PROCEDURE IF EXISTS `sp_add_rental_service_by_name`;
 DELIMITER $$
 CREATE PROCEDURE `sp_add_rental_service_by_name`(
-    IN p_rental_id INT,
+    IN p_user_email VARCHAR(100),
+    IN p_license_plate VARCHAR(20),
+    IN p_start_date DATE,
     IN p_service_name VARCHAR(100),
     IN p_quantity INT
 )
 BEGIN
+    DECLARE v_rental_id INT;
     DECLARE v_service_id INT;
+    DECLARE v_matches INT;
     DECLARE v_unit_price DECIMAL(10, 2);
-
-    -- Перевірка чи існує оренда
-    IF NOT EXISTS (SELECT 1 FROM `rentals` WHERE `id` = p_rental_id) THEN
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT = 'Rental with specified ID does not exist';
+    IF p_quantity IS NULL OR p_quantity <= 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'quantity must be positive';
     END IF;
-
-    -- Пошук послуги за текстовою назвою (реальне значення)
-    SELECT `id`, `price` INTO v_service_id, v_unit_price
-    FROM `services`
-    WHERE `services_name` = TRIM(p_service_name)
-    LIMIT 1;
-
-    IF v_service_id IS NULL THEN
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT = 'Service with specified name does not exist';
+    SELECT COUNT(*), MIN(r.id) INTO v_matches, v_rental_id
+    FROM rentals r
+    JOIN users u ON u.id = r.users_id
+    JOIN cars c ON c.id = r.cars_id
+    WHERE u.email = TRIM(p_user_email)
+      AND c.license_plate = TRIM(p_license_plate)
+      AND r.start_date = p_start_date;
+    IF v_matches <> 1 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Rental not found or lookup is ambiguous';
     END IF;
-
-    IF p_quantity <= 0 THEN
-        SET p_quantity = 1;
+    SELECT COUNT(*), MIN(id), MIN(price) INTO v_matches, v_service_id, v_unit_price
+    FROM services WHERE services_name = TRIM(p_service_name);
+    IF v_matches <> 1 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Service not found or name is ambiguous';
     END IF;
-
-    -- Вставка у стикувальну таблицю
-    INSERT INTO `rental_services` (`rentals_id`, `services_id`, `quantity`, `fixed_price`)
-    VALUES (p_rental_id, v_service_id, p_quantity, v_unit_price * p_quantity)
-    ON DUPLICATE KEY UPDATE
-        `quantity` = `quantity` + p_quantity,
-        `fixed_price` = `fixed_price` + (v_unit_price * p_quantity);
-
-    SELECT 
-        p_rental_id AS `rentals_id`,
-        v_service_id AS `services_id`,
-        p_service_name AS `service_name`,
-        p_quantity AS `quantity`,
-        (v_unit_price * p_quantity) AS `fixed_price`;
+    INSERT INTO rental_services (rentals_id, services_id, quantity, fixed_price)
+    VALUES (v_rental_id, v_service_id, p_quantity, v_unit_price * p_quantity);
+    SELECT v_rental_id AS rentals_id, v_service_id AS services_id,
+           p_service_name AS service_name, p_quantity AS quantity,
+           v_unit_price * p_quantity AS fixed_price;
 END$$
 DELIMITER ;
 
@@ -176,7 +194,7 @@ DROP FUNCTION IF EXISTS `fn_get_avg_daily_price`;
 DELIMITER $$
 CREATE FUNCTION `fn_get_avg_daily_price`()
 RETURNS DECIMAL(10, 2)
-DETERMINISTIC
+NOT DETERMINISTIC
 READS SQL DATA
 BEGIN
     DECLARE v_avg DECIMAL(10, 2);
@@ -215,7 +233,7 @@ BEGIN
     DECLARE done INT DEFAULT FALSE;
     DECLARE v_id INT;
     DECLARE v_name VARCHAR(45);
-    DECLARE v_timestamp VARCHAR(20);
+    DECLARE v_timestamp VARCHAR(43);
     DECLARE v_table1 VARCHAR(64);
     DECLARE v_table2 VARCHAR(64);
 
@@ -224,19 +242,19 @@ BEGIN
         SELECT `id`, `brand_name` FROM `car_brands`;
     DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE;
 
-    -- Створюємо унікальний суфікс часу: РРРРММДД_ГГХХСС
-    SET v_timestamp = DATE_FORMAT(NOW(), '%Y%m%d_%H%i%s');
+    -- Штамп часу з мікросекундами + UUID_SHORT для повторних викликів
+    SET v_timestamp = CONCAT(DATE_FORMAT(NOW(6), '%Y%m%d_%H%i%s_%f'), '_', UUID_SHORT());
     SET v_table1 = CONCAT('car_brands_part1_', v_timestamp);
     SET v_table2 = CONCAT('car_brands_part2_', v_timestamp);
 
     -- Динамічне створення таблиці 1
-    SET @sql1 = CONCAT('CREATE TABLE `', v_table1, '` (`id` INT, `brand_name` VARCHAR(45)) ENGINE=InnoDB');
+    SET @sql1 = CONCAT('CREATE TABLE `', v_table1, '` LIKE `car_brands`');
     PREPARE stmt1 FROM @sql1;
     EXECUTE stmt1;
     DEALLOCATE PREPARE stmt1;
 
     -- Динамічне створення таблиці 2
-    SET @sql2 = CONCAT('CREATE TABLE `', v_table2, '` (`id` INT, `brand_name` VARCHAR(45)) ENGINE=InnoDB');
+    SET @sql2 = CONCAT('CREATE TABLE `', v_table2, '` LIKE `car_brands`');
     PREPARE stmt2 FROM @sql2;
     EXECUTE stmt2;
     DEALLOCATE PREPARE stmt2;
@@ -252,13 +270,15 @@ BEGIN
 
         -- Якщо RAND() < 0.5 — вставляємо в першу таблицю, інакше в другу
         IF RAND() < 0.5 THEN
-            SET @insert_sql = CONCAT('INSERT INTO `', v_table1, '` (`id`, `brand_name`) VALUES (', v_id, ', ''', REPLACE(v_name, '''', ''''''), ''')');
+            SET @insert_sql = CONCAT('INSERT INTO `', v_table1, '` (`id`, `brand_name`) VALUES (?, ?)');
         ELSE
-            SET @insert_sql = CONCAT('INSERT INTO `', v_table2, '` (`id`, `brand_name`) VALUES (', v_id, ', ''', REPLACE(v_name, '''', ''''''), ''')');
+            SET @insert_sql = CONCAT('INSERT INTO `', v_table2, '` (`id`, `brand_name`) VALUES (?, ?)');
         END IF;
 
+        SET @brand_id = v_id;
+        SET @brand_name = v_name;
         PREPARE insert_stmt FROM @insert_sql;
-        EXECUTE insert_stmt;
+        EXECUTE insert_stmt USING @brand_id, @brand_name;
         DEALLOCATE PREPARE insert_stmt;
     END LOOP;
 
@@ -328,8 +348,7 @@ DELIMITER ;
 -- Чому легко пояснити: Після видалення користувача в журнал автоматично
 -- записується хто був видалений, коли (NOW()) та текстовий опис.
 -- ----------------------------------------------------------------------------
-DROP TABLE IF EXISTS `users_delete_audit`;
-CREATE TABLE `users_delete_audit` (
+CREATE TABLE IF NOT EXISTS `users_delete_audit` (
     `id` INT NOT NULL AUTO_INCREMENT,
     `deleted_user_id` INT NOT NULL,
     `user_email` VARCHAR(100) NOT NULL,
