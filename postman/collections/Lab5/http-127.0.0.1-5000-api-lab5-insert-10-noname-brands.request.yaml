@@ -1,0 +1,9 @@
+$kind: http-request
+name: http://127.0.0.1:5000/api/lab5/insert-10-noname-brands
+description: ""
+url: http://127.0.0.1:5000/api/lab5/insert-10-noname-brands
+method: POST
+body:
+  type: json
+  content: ""
+order: 3000

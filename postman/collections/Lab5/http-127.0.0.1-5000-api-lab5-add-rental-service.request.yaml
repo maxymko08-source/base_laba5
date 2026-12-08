@@ -1,0 +1,21 @@
+$kind: http-request
+name: http://127.0.0.1:5000/api/lab5/add-rental-service
+description: ""
+url: http://127.0.0.1:5000/api/lab5/add-rental-service
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \  \"user_email\": \"alex.updated@gmail.com\",\r
+
+    \  \"license_plate\": \"ВС1234АА\",\r
+
+    \  \"start_date\": \"2024-01-10\",\r
+
+    \  \"service_name\": \"GPS Navigation\",\r
+
+    \  \"quantity\": 2\r
+
+    }"
+order: 2000

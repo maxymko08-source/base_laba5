@@ -1,0 +1,15 @@
+$kind: http-request
+name: http://127.0.0.1:5000/api/car-categories
+description: ""
+url: http://127.0.0.1:5000/api/car-categories
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \  \"category_name\": \"Report category\",\r
+
+    \  \"daily_price\": 199\r
+
+    }"
+order: 9000

@@ -1,0 +1,17 @@
+$kind: http-request
+name: http://127.0.0.1:5000/api/lab5/car-reviews
+description: ""
+url: http://127.0.0.1:5000/api/lab5/car-reviews
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \  \"rating\": 5,\r
+
+    \  \"comment\": \"Перевірка неіснуючого авто\",\r
+
+    \  \"cars_id\": 999999\r
+
+    }"
+order: 6000

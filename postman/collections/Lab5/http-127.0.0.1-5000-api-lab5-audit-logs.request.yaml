@@ -1,0 +1,6 @@
+$kind: http-request
+name: http://127.0.0.1:5000/api/lab5/audit-logs
+description: ""
+url: http://127.0.0.1:5000/api/lab5/audit-logs
+method: GET
+order: 13000
